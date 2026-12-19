@@ -12,6 +12,7 @@ Built at Monad Blitz (2026-12-19) on Monad Testnet.
 
 ## Live on Monad Testnet
 
+- **Dashboard: https://jasstt.github.io/kanitli-risk/** (connect MetaMask on Monad Testnet)
 - Contract: [`0x28bA2A33747732519c3cA793D2CDB86b526dCDed`](https://testnet.monadexplorer.com/address/0x28bA2A33747732519c3cA793D2CDB86b526dCDed)
 - Rehearsal, as run from `web/scripts/onchain.ts`:
   1. [propose 52% / 81%](https://testnet.monadexplorer.com/tx/0x74196a25e911e49de0ad12a65193c676a2aa583c5b0ddb5a4d339d1c5989826f): passed the 16-scenario exam; worst bad debt 44,333 against a 50,000 reserve.
