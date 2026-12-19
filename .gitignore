@@ -1,0 +1,23 @@
+# Secrets: never commit keys
+.env
+.env.*
+!.env.example
+*.key
+keystore*/
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/31337/
+contracts/broadcast/**/dry-run/
+
+# Node / Next.js
+node_modules/
+web/.next/
+web/out/
+web/.env*.local
+*.log
+.DS_Store
+
+# forge broadcast lock files
+contracts/broadcast/**/*.lock

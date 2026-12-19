@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+/* Surfaces, text inks and chart roles. Series and status values follow the dataviz reference
+   palette (light and dark steps are selected separately, not flipped). */
+:root {
+  --background: #f7f7f5;
+  --foreground: #191919;
+  --surface-1: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e4e4e1;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --good: #0aac23;
+  --good-text: #006c10;
+  --critical: #dc3c3d;
+  --accent: #6a4ce2;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #111111;
+    --foreground: #efefef;
+    --surface-1: #191919;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #2e2e2e;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --good: #0aac23;
+    --good-text: #0aac23;
+    --critical: #dc3c3d;
+    --accent: #9887ef;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface-1);
+  --color-muted: var(--text-secondary);
+  --color-line: var(--grid);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
