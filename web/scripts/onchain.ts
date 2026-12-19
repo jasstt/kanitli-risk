@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { createPublicClient, createWalletClient, decodeEventLog, formatEther, http, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { monadTestnet } from "viem/chains";
-import { CONFIG } from "../src/engine/config";
+import { CONFIG, HISTORICAL_SCENARIOS } from "../src/engine/config";
 import { fastBook, makeBook, simulate, type Theta } from "../src/engine/model";
 import { attack } from "../src/engine/optimize";
 import { DEPLOYED } from "../src/lib/contract";
@@ -23,8 +23,9 @@ function envKey(): Hex {
 }
 
 const address = (process.env.PROVENRISK_ADDRESS ?? DEPLOYED) as Hex;
-const transport = http("https://testnet-rpc.monad.xyz");
-const pub = createPublicClient({ chain: monadTestnet, transport });
+// the public RPC rate-limits bursts (HTTP 429): retry with a pause and poll every 2 s
+const transport = http("https://testnet-rpc.monad.xyz", { retryCount: 6, retryDelay: 2_000 });
+const pub = createPublicClient({ chain: monadTestnet, transport, pollingInterval: 2_000 });
 const account = privateKeyToAccount(envKey());
 const wallet = createWalletClient({ chain: monadTestnet, transport, account });
 const fmt = (w: bigint) => Math.round(Number(w) / 1e18).toLocaleString("en-US");
@@ -63,7 +64,9 @@ async function main() {
     console.log("bounty pool", formatEther(await pub.getBalance({ address })), "MON");
     console.log("agent balance", formatEther(await pub.getBalance({ address: account.address })), "MON");
   } else if (cmd === "propose") {
-    await send("propose", [[Number(a), Number(b)], []], 1.3);
+    // the worst historical windows join the exam as extra questions, as in the dashboard
+    const extra = process.argv.includes("--no-history") ? [] : HISTORICAL_SCENARIOS.map((h) => h.shocks);
+    await send("propose", [[Number(a), Number(b)], extra], 1.3);
   } else if (cmd === "attack") {
     const book = makeBook(CONFIG);
     const theta = await activeTheta();

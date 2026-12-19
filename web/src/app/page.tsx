@@ -16,9 +16,9 @@ import {
 import { decodeEventLog, formatEther, type Hex } from "viem";
 import { monadTestnet } from "viem/chains";
 import { explorer, provenRiskAbi, provenRiskAddress } from "@/lib/contract";
-import { CONFIG } from "@/engine/config";
+import { ASSETS, CONFIG, HISTORICAL_SCENARIOS, HISTORY } from "@/engine/config";
 import { capacity, fastBook, makeBook, simulate, type Shocks, type Theta, type TraceStep } from "@/engine/model";
-import { attack, robustOptimize, type OptimizeResult } from "@/engine/optimize";
+import { attack, bestTheta, robustOptimize, type OptimizeResult } from "@/engine/optimize";
 import { PricePath, tracePoints } from "@/components/PricePath";
 
 const money = (w: bigint) => Math.round(Number(w) / 1e18).toLocaleString("tr-TR");
@@ -40,8 +40,14 @@ type TxState =
 function shockText(s: Shocks) {
   const part = (k: number) =>
     [0, 1, 2].map((t) => (s[k * 3 + t] ? `-${pct(s[k * 3 + t])}` : "0")).join(" → ");
-  return `A: ${part(0)} · B: ${part(1)}`;
+  return `${ASSETS[0]}: ${part(0)} · ${ASSETS[1]}: ${part(1)}`;
 }
+
+const HIST_SHOCKS = HISTORICAL_SCENARIOS.map((h) => h.shocks);
+// Well-documented episodes only; other windows are shown by date.
+const EPISODE: Record<string, string> = { "2020-03-12": "COVID çöküşü", "2022-11-07": "FTX iflası" };
+const trDate = (iso: string) =>
+  new Date(iso + "T00:00:00Z").toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 function Card({ title, step, children }: { title: string; step?: string; children: React.ReactNode }) {
   return (
@@ -133,6 +139,8 @@ export default function Home() {
   const activeTheta: Theta = active.data ? [Number(active.data[0]), Number(active.data[1])] : localTheta;
 
   const [opt, setOpt] = useState<OptimizeResult | null>(null);
+  const [histOnly, setHistOnly] = useState<{ theta: Theta; capacity: bigint; attackBad: bigint } | null>(null);
+  const [withHistory, setWithHistory] = useState(true);
   const [proposeTx, setProposeTx] = useState<TxState>({ kind: "idle" });
   const [atk, setAtk] = useState<{ theta: Theta; shocks: Shocks; bad: bigint; trace: TraceStep[]; ms: number } | null>(
     null,
@@ -143,7 +151,11 @@ export default function Home() {
   const canSend = onChain && isConnected && !wrongChain && !!publicClient && !!address;
 
   function runOptimize() {
-    setOpt(robustOptimize(CONFIG, book));
+    // a risk team that only back-tests: highest setting surviving the worst historical windows
+    const th = bestTheta(CONFIG, fb, HIST_SHOCKS, (Number(CONFIG.reserve) / 1e18) * 0.95);
+    const a = attack(CONFIG, fb, th, 3);
+    setHistOnly({ theta: th, capacity: capacity(book, th), attackBad: simulate(CONFIG, book, th, a.shocks).bad });
+    setOpt(robustOptimize(CONFIG, book, { known: HIST_SHOCKS }));
   }
 
   function runAttack() {
@@ -160,9 +172,13 @@ export default function Home() {
       // offline: run the exam locally on scenarios drawn from a random seed
       const seed = ("0x" + crypto.getRandomValues(new Uint8Array(32)).reduce((s, b) => s + b.toString(16).padStart(2, "0"), "")) as Hex;
       const { examScenario } = await import("@/engine/model");
+      const qs = [
+        ...Array.from({ length: CONFIG.examSize }, (_, j) => examScenario(CONFIG, seed, j)),
+        ...(withHistory ? HIST_SHOCKS : []),
+      ];
       let worst = 0n;
-      for (let j = 0; j < CONFIG.examSize; j++) {
-        const b = simulate(CONFIG, book, theta, examScenario(CONFIG, seed, j)).bad;
+      for (const s of qs) {
+        const b = simulate(CONFIG, book, theta, s).bad;
         if (b > worst) worst = b;
       }
       const ok = worst <= CONFIG.reserve;
@@ -171,14 +187,22 @@ export default function Home() {
         kind: "done",
         hash: "0x",
         ok,
-        lines: [`Çevrimdışı sınav: ${CONFIG.examSize} senaryo`, `En kötü zarar ${money(worst)} / rezerv ${money(CONFIG.reserve)}`],
+        lines: [`Çevrimdışı sınav: ${qs.length} senaryo`, `En kötü zarar ${money(worst)} / rezerv ${money(CONFIG.reserve)}`],
       });
       return;
     }
     if (!canSend || !provenRiskAddress || !publicClient || !address) return;
     try {
       setProposeTx({ kind: "busy", text: "Gas tahmin ediliyor…" });
-      const args = [theta, []] as const;
+      const extra = (withHistory ? HIST_SHOCKS : []) as unknown as readonly (readonly [
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+      ])[];
+      const args = [theta, extra] as const;
       const est = await publicClient.estimateContractGas({
         address: provenRiskAddress,
         abi: provenRiskAbi,
@@ -207,7 +231,11 @@ export default function Home() {
               ok: a.passed,
               lines: [
                 `${a.scenariosChecked} senaryo × ${CONFIG.nPositions} borçlu zincirde yeniden hesaplandı`,
-                `En kötü zarar ${money(a.worstBadDebt)} / rezerv ${money(CONFIG.reserve)} (senaryo #${a.worstIndex})`,
+                `En kötü zarar ${money(a.worstBadDebt)} / rezerv ${money(CONFIG.reserve)} (${
+                  Number(a.worstIndex) < CONFIG.examSize
+                    ? `rastgele soru #${a.worstIndex}`
+                    : `tarihten: ${HISTORICAL_SCENARIOS[Number(a.worstIndex) - CONFIG.examSize].label}`
+                })`,
                 `Gas: ${rc.gasUsed.toLocaleString("tr-TR")}`,
               ],
             });
@@ -339,7 +367,7 @@ export default function Home() {
       <Card title="Piyasa">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <Stat
-            label="Yürürlükteki oran (A / B)"
+            label={`Yürürlükteki oran (${ASSETS[0]} / ${ASSETS[1]})`}
             value={`${pct(activeTheta[0])} / ${pct(activeTheta[1])}`}
             sub={onChain ? "zincirden" : "yerel"}
           />
@@ -351,11 +379,41 @@ export default function Home() {
             sub={`itiraz başı ${formatEther(CONFIG.bounty)} MON${counts.data !== undefined ? ` · ${counts.data} öneri` : ""}`}
           />
         </div>
-        <p className="mt-4 text-xs text-muted">
-          <b>Kötü gün sınırları</b> (kontratta sabit): bir varlık tek adımda en fazla {pct(CONFIG.maxStepBps)}, 3 adımda
-          toplam en fazla {pct(CONFIG.maxTotalBps)} düşer; iki varlığın düşüşleri toplamı {pct(CONFIG.jointBudgetBps)}&apos;i
-          geçemez. Tasfiye edilen rehin, sığ bir havuza satılır ve fiyatı daha da düşürür: domino etkisi.
-        </p>
+        <div className="mt-4 rounded-lg border border-line p-3 text-xs">
+          <div className="mb-2 font-semibold text-foreground">
+            Kötü gün sınırları tarihten geliyor (kontratta sabit, 1 adım = 1 gün)
+          </div>
+          <table className="w-full tabular-nums">
+            <tbody className="text-muted">
+              <tr>
+                <td className="py-0.5">Tek günde en büyük düşüş</td>
+                <td className="text-foreground">{pct(CONFIG.maxStepBps)}</td>
+                <td>
+                  {HISTORY.maxStep.asset}, {trDate(HISTORY.maxStep.date)}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-0.5">Bir varlığın 3 gündeki düşüşleri toplamı</td>
+                <td className="text-foreground">{pct(CONFIG.maxTotalBps)}</td>
+                <td>
+                  {HISTORY.maxTotal.asset}, {trDate(HISTORY.maxTotal.start)} – {trDate(HISTORY.maxTotal.end)}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-0.5">İki varlık birlikte, 3 gün</td>
+                <td className="text-foreground">{pct(CONFIG.jointBudgetBps)}</td>
+                <td>
+                  {ASSETS.join(" + ")}, {trDate(HISTORY.jointBudget.start)} – {trDate(HISTORY.jointBudget.end)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="mt-2 text-muted">
+            Kaynak: Binance günlük kapanışları, {ASSETS.join(" ve ")}, {trDate(HISTORY.from)} – {trDate(HISTORY.to)} (
+            {HISTORY.days.toLocaleString("tr-TR")} gün). Başlangıç fiyatları son kapanış. Tasfiye edilen rehin bir havuza
+            satılır ve fiyatı daha da düşürür: domino etkisi.
+          </p>
+        </div>
       </Card>
 
       <Card step="1" title="Optimizasyon ve saldırgan ajan">
@@ -366,13 +424,36 @@ export default function Home() {
         <button className="rounded-md bg-accent px-4 py-2 text-sm text-white" onClick={runOptimize}>
           Hesapla
         </button>
+        {histOnly && (
+          <div className="mt-4 rounded-lg border border-line p-3 text-sm">
+            <div className="font-medium">Sadece geçmişe bakan risk ekibi</div>
+            <p className="mt-1 text-muted">
+              Tarihin en kötü {HISTORICAL_SCENARIOS.length} krizinin hepsine dayanan en yüksek oran:{" "}
+              <b className="text-foreground">
+                {ASSETS[0]} {pct(histOnly.theta[0])} / {ASSETS[1]} {pct(histOnly.theta[1])}
+              </b>{" "}
+              (toplam borç {money(histOnly.capacity)}). Saldırgan ajan aynı sınırlar içinde{" "}
+              <b className="text-foreground">{money(histOnly.attackBad)}</b> zarar bulur (rezerv {money(CONFIG.reserve)}).
+            </p>
+            <button
+              className="mt-2 rounded-md border border-line px-2 py-1 text-xs disabled:opacity-40"
+              disabled={busy || (onChain && !canSend)}
+              onClick={() => propose(histOnly.theta)}
+            >
+              Bunu sınava gönder
+            </button>
+          </div>
+        )}
         {opt && (
           <div className="mt-4 overflow-x-auto">
+            <div className="mb-1 text-sm font-medium">Optimizasyon + saldırgan ajan</div>
             <table className="w-full text-sm tabular-nums">
               <thead className="text-left text-xs text-muted">
                 <tr>
                   <th className="py-1">Tur</th>
-                  <th>Oran A / B</th>
+                  <th>
+                    Oran {ASSETS[0]} / {ASSETS[1]}
+                  </th>
                   <th>Toplam borç</th>
                   <th>Ajanın bulduğu en kötü zarar</th>
                   <th>Sonuç</th>
@@ -418,6 +499,20 @@ export default function Home() {
           {CONFIG.nPositions} borçlunun hepsi için tek işlemde yeniden hesaplar. Bir senaryoda bile zarar rezervi aşarsa
           ayar reddedilir.
         </p>
+        <label className="mt-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={withHistory} onChange={(e) => setWithHistory(e.target.checked)} />
+          Tarihten {HISTORICAL_SCENARIOS.length} soru ekle (gerçek 3 günlük krizler)
+        </label>
+        {withHistory && (
+          <ul className="mt-2 space-y-0.5 text-xs text-muted">
+            {HISTORICAL_SCENARIOS.map((h) => (
+              <li key={h.label} className="font-mono">
+                {trDate(h.label.slice(0, 10))}
+                {EPISODE[h.label.slice(0, 10)] ? ` (${EPISODE[h.label.slice(0, 10)]})` : ""}: {shockText(h.shocks)}
+              </li>
+            ))}
+          </ul>
+        )}
         <TxView tx={proposeTx} okText="geçti, yürürlükte" failText="kaldı, eski ayar sürüyor" />
       </Card>
 
@@ -465,8 +560,9 @@ export default function Home() {
       </Card>
 
       <footer className="pb-6 text-xs text-muted">
-        Test ağı: Monad Testnet ({monadTestnet.id}). Borçlular deneme için kontratın tohumundan üretilir; gerçek piyasa
-        verisi değildir.
+        Test ağı: Monad Testnet ({monadTestnet.id}). Gerçek veri: kötü gün sınırları, tarihten sorular ve başlangıç
+        fiyatları (Binance günlük kapanışları). Model: borçlular kontratın tohumundan üretilir; havuz derinliği, tampon ve
+        rezerv bizim seçimimiz; tasfiyeler gün sonunda yapılır (gerçek protokoller gün içinde sürekli tasfiye eder).
       </footer>
     </main>
   );

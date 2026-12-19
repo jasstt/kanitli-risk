@@ -9,17 +9,17 @@ library DemoConfig {
         c.seed = 20261219;
         c.nPositions = 80;
         c.bufferBps = 1000;
-        c.poolX0 = 1500000000000000000000000;
-        c.poolY0 = 3000000000000000000000000;
-        c.poolX1 = 3000000000000000000000;
-        c.poolY1 = 9000000000000000000000000;
-        c.maxStepBps = 2000;
-        c.maxTotalBps = 3500;
-        c.jointBudgetBps = 5000;
+        c.poolX0 = 87446985265182982816;
+        c.poolY0 = 4000000000000000000000000;
+        c.poolX1 = 2638522427440633245382;
+        c.poolY1 = 4000000000000000000000000;
+        c.maxStepBps = 4460;
+        c.maxTotalBps = 5320;
+        c.jointBudgetBps = 10000;
         c.reserve = 50000000000000000000000;
         c.examSize = 16;
         c.bounty = 50000000000000000;
-        c.fallbackTheta0 = 3000;
-        c.fallbackTheta1 = 3000;
+        c.fallbackTheta0 = 2000;
+        c.fallbackTheta1 = 2000;
     }
 }

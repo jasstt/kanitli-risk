@@ -4,11 +4,12 @@
 // a cascade (liquidation sales pushing the pool price further down). Values are % of start price.
 import { useState } from "react";
 import type { TraceStep } from "@/engine/model";
+import { ASSETS } from "@/engine/config";
 
 const W = 760;
 const H = 250;
 const PAD = { l: 44, r: 130, t: 16, b: 34 };
-const NAMES = ["Varlık A", "Varlık B"];
+const NAMES = ASSETS;
 
 export interface PricePoint {
   x: number; // 0, 1a, 1b, ... as 0..2T
@@ -23,10 +24,10 @@ export function tracePoints(trace: TraceStep[], start: [bigint, bigint]): PriceP
   ];
   const pts: PricePoint[] = [{ x: 0, label: "Başlangıç", pct: [100, 100] }];
   trace.forEach((s, t) => {
-    pts.push({ x: 2 * t + 1, label: `Adım ${t + 1}: şok`, pct: pct(s.afterShock) });
+    pts.push({ x: 2 * t + 1, label: `Gün ${t + 1}: piyasa düşüşü`, pct: pct(s.afterShock) });
     pts.push({
       x: 2 * t + 2,
-      label: `Adım ${t + 1}: domino (${s.liquidations} tasfiye)`,
+      label: `Gün ${t + 1}: domino (${s.liquidations} tasfiye)`,
       pct: pct(s.afterCascade),
     });
   });
@@ -70,7 +71,7 @@ export function PricePath({ points }: { points: PricePoint[] }) {
             fontSize={11}
             fill="var(--text-secondary)"
           >
-            Adım {t + 1}
+            Gün {t + 1}
           </text>
         ))}
         {[0, 1].map((k) => (

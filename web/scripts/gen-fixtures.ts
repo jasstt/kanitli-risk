@@ -5,9 +5,20 @@
 // Usage: npx tsx scripts/gen-fixtures.ts
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { CONFIG } from "../src/engine/config";
-import { capacity, examScenario, makeBook, position, simulate, type Shocks, type Theta } from "../src/engine/model";
-import { randomScenario, rng, robustOptimize } from "../src/engine/optimize";
+import { CONFIG, HISTORICAL_SCENARIOS } from "../src/engine/config";
+import {
+  capacity,
+  examScenario,
+  fastBook,
+  makeBook,
+  position,
+  simulate,
+  type Shocks,
+  type Theta,
+} from "../src/engine/model";
+import { bestTheta, randomScenario, rng, robustOptimize } from "../src/engine/optimize";
+
+const hist = HISTORICAL_SCENARIOS.map((h) => h.shocks);
 
 const root = resolve(__dirname, "../../contracts");
 const c = CONFIG;
@@ -52,9 +63,15 @@ for (let i = 0; i < 40; i++) {
   sims.push({ th: [Math.floor(r() * 8_900), Math.floor(r() * 8_900)], s: randomScenario(c, r) });
 }
 // 2. demo path: round-1 setting, adversary scenario, robust setting
-const opt = robustOptimize(c, book);
+const opt = robustOptimize(c, book, { known: hist });
 const round1 = opt.rounds[0];
+// a setting tuned only to survive the worst historical windows
+const historyOnly = bestTheta(c, fastBook(c, book), hist, (Number(c.reserve) / 1e18) * 0.95);
 sims.push({ th: round1.theta, s: round1.attackShocks });
+for (const s of hist) {
+  sims.push({ th: round1.theta, s });
+  sims.push({ th: historyOnly, s });
+}
 sims.push({ th: opt.theta, s: opt.rounds[opt.rounds.length - 1].attackShocks });
 
 lines.push("    function test_SimulateMatchesEngine() public view {");
@@ -89,24 +106,46 @@ lines.push("    }", "");
 
 // 5. full exam outcome for a fixed block hash
 const examSeed = ("0x" + "ab".repeat(32)) as `0x${string}`;
-function examOutcome(th: Theta) {
+function examOutcome(th: Theta, extra: Shocks[] = []) {
   let worst = 0n;
   let idx = 0;
-  for (let j = 0; j < c.examSize; j++) {
-    const b = simulate(c, book, th, examScenario(c, examSeed, j)).bad;
+  const qs = [...Array.from({ length: c.examSize }, (_, j) => examScenario(c, examSeed, j)), ...extra];
+  qs.forEach((s, j) => {
+    const b = simulate(c, book, th, s).bad;
     if (b > worst || j === 0) {
       worst = b;
       idx = j;
     }
-  }
+  });
   return { worst, idx, passed: worst <= c.reserve };
 }
 lines.push("    function test_ExamOutcomeMatchesEngine() public {");
-for (const th of [round1.theta, opt.theta, [7_000, 8_500] as Theta]) {
+for (const th of [round1.theta, opt.theta, historyOnly, [7_000, 8_500] as Theta]) {
   const o = examOutcome(th);
   lines.push(`        _propose(${arr2(th)}, ${o.passed}, ${o.worst}, ${o.idx});`);
 }
 lines.push("    }", "");
+
+// 5b. the worst historical windows as extra exam questions
+const ho = examOutcome(historyOnly, hist);
+const r1h = examOutcome(round1.theta, hist);
+lines.push(`    /// Historical windows (${HISTORICAL_SCENARIOS.map((h) => h.label).join("; ")}) as extra questions.
+    function test_HistoricalQuestionsMatchEngine() public {
+        uint16[6][] memory h = new uint16[6][](${hist.length});
+${hist.map((s, i) => `        h[${i}] = ${arr6(s)};`).join("\n")}
+        for (uint256 i = 0; i < h.length; i++) assertTrue(pr.inBounds(h[i]), "history inside the bounds");
+        vm.setBlockhash(block.number - 1, bytes32(${examSeed}));
+        (bool p, uint256 w, uint256 i_) = pr.propose(${arr2(historyOnly)}, h);
+        assertEq(p, ${ho.passed}, "history-only setting");
+        assertEq(w, ${ho.worst});
+        assertEq(i_, ${ho.idx});
+        vm.setBlockhash(block.number - 1, bytes32(${examSeed}));
+        (p, w, i_) = pr.propose(${arr2(round1.theta)}, h);
+        assertEq(p, ${r1h.passed}, "round-1 setting");
+        assertEq(w, ${r1h.worst});
+        assertEq(i_, ${r1h.idx});
+    }
+`);
 
 // 6. the demo story, end to end
 const atk = round1.attackShocks;
@@ -197,4 +236,8 @@ writeFileSync(resolve(root, "test/Fixtures.t.sol"), fixturesSol);
 
 console.log(`round 1 theta ${round1.theta.join("/")} attack [${atk.join(",")}] bad ${atkBad} (reserve ${c.reserve})`);
 console.log(`robust theta ${opt.theta.join("/")} after ${opt.rounds.length} rounds; exam(0xabab..) round1 passed=${r1exam.passed}`);
+console.log(
+  `history-only theta ${historyOnly.join("/")}: exam+history passed=${ho.passed} worst ${ho.worst} at ${ho.idx}; ` +
+    `round-1 exam+history passed=${r1h.passed}`,
+);
 console.log("wrote DemoConfig.sol and Fixtures.t.sol");

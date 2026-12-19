@@ -47,18 +47,26 @@ contract ProvenRiskTest is Test {
     }
 
     function test_InBoundsRules() public view {
+        uint16 step = uint16(pr.maxStepBps());
+        uint16 total = uint16(pr.maxTotalBps());
+        uint16 joint = uint16(pr.jointBudgetBps());
         uint16[6] memory s;
         assertTrue(pr.inBounds(s));
-        s[0] = 2_001; // one step too big
+        s[0] = step + 1; // one step too big
         assertFalse(pr.inBounds(s));
-        s[0] = 2_000;
-        s[1] = 1_501; // asset 0 total 3501 > 3500
+        s[0] = step;
+        s[1] = total - step + 1; // asset 0 total one above the limit
         assertFalse(pr.inBounds(s));
-        s[1] = 1_500;
-        s[3] = 1_501; // joint 5001 > 5000
-        assertFalse(pr.inBounds(s));
-        s[3] = 1_500;
+        s[1] = total - step; // asset 0 total exactly at the limit
         assertTrue(pr.inBounds(s));
+        uint16 room = joint - total; // what the joint budget leaves for asset 1
+        s[3] = room < step ? room : step;
+        s[4] = room - s[3];
+        assertTrue(pr.inBounds(s), "joint budget exactly used");
+        if (s[4] < step && s[3] + s[4] < total) {
+            s[4] += 1; // joint budget exceeded by one
+            assertFalse(pr.inBounds(s));
+        }
     }
 
     function testFuzz_ExamScenariosStayInBounds(bytes32 seed_, uint8 j) public view {
@@ -99,8 +107,8 @@ contract ProvenRiskTest is Test {
     function test_ExtraScenarioJoinsTheExam() public {
         // the adversary's scenario from the demo, supplied as an extra exam question
         uint16[6][] memory extra = new uint16[6][](1);
-        extra[0] = [uint16(0), 0, 0, 0, 1_500, 2_000];
-        (bool passed, uint256 worst, uint256 idx) = pr.propose(t2(5_200, 8_100), extra);
+        extra[0] = [uint16(310), 4_460, 0, 0, 770, 4_460];
+        (bool passed, uint256 worst, uint256 idx) = pr.propose(t2(4_200, 4_600), extra);
         assertFalse(passed);
         assertGt(worst, pr.reserve());
         assertEq(idx, pr.examSize(), "the extra scenario is the worst one");
@@ -120,7 +128,7 @@ contract ProvenRiskTest is Test {
 
     function test_Gas() public {
         uint256 g = gasleft();
-        pr.propose(t2(5_200, 7_800), noExtra());
+        pr.propose(t2(4_300, 4_200), noExtra());
         console.log("propose gas (80 borrowers, 16 scenarios):", g - gasleft());
         g = gasleft();
         pr.challenge(ZERO);
@@ -156,7 +164,7 @@ contract ProvenRiskTest is Test {
 
     function test_ChallengeOutOfBoundsReverts() public {
         uint16[6] memory s;
-        s[0] = 2_001;
+        s[0] = uint16(pr.maxStepBps()) + 1;
         vm.expectRevert(ProvenRisk.OutOfBounds.selector);
         pr.challenge(s);
     }

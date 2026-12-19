@@ -1,20 +1,21 @@
-// Calibration sweep for the demo market: pool depth and liquidation buffer.
+// Calibration sweep for the demo market (modelling choices only; bounds come from history.json).
 // Usage: npx tsx scripts/calibrate.ts
-import { CONFIG } from "../src/engine/config";
-import { WAD, examScenario, makeBook, simulate, type Config, type Theta } from "../src/engine/model";
-import { robustOptimize } from "../src/engine/optimize";
+import { HISTORICAL_SCENARIOS, makeConfig, type MarketParams } from "../src/engine/config";
+import { capacity, examScenario, fastBook, makeBook, simulate, type Config, type Theta } from "../src/engine/model";
+import { attack, bestTheta, robustOptimize } from "../src/engine/optimize";
 
 const fmt = (w: bigint) => Math.round(Number(w) / 1e18).toLocaleString("en-US");
+const hist = HISTORICAL_SCENARIOS.map((h) => h.shocks);
 
-function examWorst(cfg: Config, book: ReturnType<typeof makeBook>, th: Theta, seeds: number) {
-  // worst-case over `seeds` independent exams, and how many of those exams the setting passes
+function exams(cfg: Config, book: ReturnType<typeof makeBook>, th: Theta, n: number, extra: number[][] = []) {
   let passes = 0;
   let worstAll = 0n;
-  for (let e = 0; e < seeds; e++) {
+  for (let e = 0; e < n; e++) {
     const seed = ("0x" + (e + 1).toString(16).padStart(64, "0")) as `0x${string}`;
     let w = 0n;
-    for (let j = 0; j < cfg.examSize; j++) {
-      const b = simulate(cfg, book, th, examScenario(cfg, seed, j)).bad;
+    const qs = [...Array.from({ length: cfg.examSize }, (_, j) => examScenario(cfg, seed, j)), ...extra];
+    for (const s of qs) {
+      const b = simulate(cfg, book, th, s).bad;
       if (b > w) w = b;
     }
     if (w <= cfg.reserve) passes++;
@@ -23,25 +24,23 @@ function examWorst(cfg: Config, book: ReturnType<typeof makeBook>, th: Theta, se
   return { passes, worstAll };
 }
 
-for (const depth of [2n, 3n, 4n]) {
-  for (const buffer of [500, 800, 1000]) {
-    const cfg: Config = {
-      ...CONFIG,
-      bufferBps: buffer,
-      poolX: [500_000n * depth * WAD, 1_000n * depth * WAD],
-      poolY: [1_000_000n * depth * WAD, 3_000_000n * depth * WAD],
-      fallbackTheta: [3_000, 3_000],
-    };
+for (const d of [2_000_000, 4_000_000, 8_000_000]) {
+  for (const buffer of [500, 1_000, 1_500]) {
+    const m: MarketParams = { depth: [d, d], bufferBps: buffer, reserve: 50_000, fallbackTheta: [2_000, 2_000] };
+    const cfg = makeConfig(m);
     const book = makeBook(cfg);
-    const fb = examWorst(cfg, book, [3_000, 3_000], 5);
-    const out = robustOptimize(cfg, book);
-    const r1 = out.rounds[0];
-    const r1exam = examWorst(cfg, book, r1.theta, 10);
-    const fin = examWorst(cfg, book, out.theta, 10);
+    const fb = fastBook(cfg, book);
+    const fbk = exams(cfg, book, m.fallbackTheta, 3);
+    // a "history-only" risk team: highest setting that survives the 5 worst historical windows
+    const th = bestTheta(cfg, fb, hist, 50_000 * 0.95);
+    const thAtk = attack(cfg, fb, th, 3);
+    const thExam = exams(cfg, book, th, 5, hist);
+    const out = robustOptimize(cfg, book, { known: hist });
+    const fin = exams(cfg, book, out.theta, 5, hist);
     console.log(
-      `depth x${depth} buffer ${buffer}: fallback 30/30 worst ${fmt(fb.worstAll)} | round1 ${r1.theta.join("/")} ` +
-        `passes ${r1exam.passes}/10 exams, adversary ${Math.round(r1.attackBad)} | final ${out.theta.join("/")} ` +
-        `after ${out.rounds.length} rounds, passes ${fin.passes}/10, capacity ${fmt(out.capacity)}`,
+      `depth ${d / 1e6}M buffer ${buffer}: fallback 20/20 worst ${fmt(fbk.worstAll)} | history-only ${th.join("/")} ` +
+        `exam ${thExam.passes}/5, adversary ${Math.round(thAtk.bad)} | robust ${out.theta.join("/")} ` +
+        `(${out.rounds.length} rounds) exam ${fin.passes}/5 cap ${fmt(capacity(book, out.theta))} vs history-only ${fmt(capacity(book, th))}`,
     );
   }
 }

@@ -2,10 +2,10 @@ import { isAddress, type Address } from "viem";
 
 export { provenRiskAbi } from "./provenRiskAbi";
 
-// Monad Testnet deployment (tx 0xbf82b2dce5c3e8ffa18c4ca41ddd9d8e9609584fac1a3b394b32f959005021d0).
+// Monad Testnet deployment (tx 0x1093cee58ea10196f728982098704aedde85fcf5c13c7c2b12d79e73069a0cc4).
 // NEXT_PUBLIC_PROVENRISK_ADDRESS in web/.env.local overrides it; set it to "offline" to run
 // without a contract.
-export const DEPLOYED = "0x28bA2A33747732519c3cA793D2CDB86b526dCDed";
+export const DEPLOYED = "0xa7753AECAa280F5db661cf5c4005734272429bE7";
 const raw = process.env.NEXT_PUBLIC_PROVENRISK_ADDRESS ?? DEPLOYED;
 export const provenRiskAddress: Address | undefined = raw && isAddress(raw) ? (raw as Address) : undefined;
 

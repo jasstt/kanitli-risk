@@ -10,8 +10,12 @@ export const config = createConfig({
   chains: [monadTestnet],
   connectors: [injected()],
   transports: {
-    [monadTestnet.id]: http(rpcUrl),
+    // the public RPC rate-limits bursts (HTTP 429): retry with a pause
+    [monadTestnet.id]: http(rpcUrl, { retryCount: 4, retryDelay: 1_500 }),
   },
+  // viem polls at half the chain's block time (~150 ms on Monad); every open tab would hit the
+  // public RPC several times a second, so poll every 2 s instead
+  pollingInterval: 2_000,
   ssr: true,
 });
 

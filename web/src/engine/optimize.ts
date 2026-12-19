@@ -200,10 +200,10 @@ export interface OptimizeResult {
 export function robustOptimize(
   cfg: Config,
   book: Book,
-  opts: { maxRounds?: number; margin?: number; seed?: number; step?: number } = {},
+  opts: { maxRounds?: number; margin?: number; seed?: number; step?: number; known?: Shocks[] } = {},
 ): OptimizeResult {
   const t0 = Date.now();
-  const { maxRounds = 8, margin = 0.95, seed = 7, step = 100 } = opts;
+  const { maxRounds = 8, margin = 0.95, seed = 7, step = 100, known = [] } = opts;
   const fb = fastBook(cfg, book);
   const reserve = Number(cfg.reserve) / 1e18;
   const limit = reserve * margin;
@@ -214,6 +214,7 @@ export function robustOptimize(
     examScenario(cfg, exam0 as `0x${string}`, 1),
   ];
   for (let i = 0; i < 12; i++) pool.push(randomScenario(cfg, r));
+  for (const s of known) if (inBounds(cfg, s)) pool.push(s); // e.g. historical windows
 
   const rounds: Round[] = [];
   let theta: Theta = [0, 0];
